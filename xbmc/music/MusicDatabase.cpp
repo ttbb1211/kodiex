@@ -184,6 +184,9 @@ void CMusicDatabase::CreateTables()
   CLog::Log(LOGINFO, "create source_path table");
   m_pDS->exec("CREATE TABLE source_path (idSource INTEGER, idPath INTEGER, strPath varchar(512))");
 
+  CLog::Log(LOGINFO, "create cue_media table");
+  m_pDS->exec("CREATE TABLE IF NOT EXISTS cue_media (strDir varchar(512), strCuesheet text)");
+
   CLog::Log(LOGINFO, "create song table");
   m_pDS->exec("CREATE TABLE song (idSong integer primary key, "
               " idAlbum integer, idPath integer, "
@@ -10532,6 +10535,8 @@ bool CMusicDatabase::RemoveCueSongs(const std::string& strDirectory,
   // Kodiex: when a folder is rescanned, purge songs that were derived from CUE sheets in
   // this folder but are stored under another path (and remember the cue->media mapping so
   // that a deleted or renamed CUE sheet can still be cleaned up on the next scan).
+  // The mapping is keyed by the directory string: path ids are deleted by
+  // RemoveSongsFromPath and reused, so they are not stable across a rescan.
   try
   {
     if (nullptr == m_pDB || nullptr == m_pDS)
@@ -10540,12 +10545,24 @@ bool CMusicDatabase::RemoveCueSongs(const std::string& strDirectory,
     std::string dir = strDirectory;
     if (!URIUtils::HasSlashAtEnd(dir))
       URIUtils::AddSlashAtEnd(dir);
-    int idPath = AddPath(dir);
-    if (idPath < 0)
-      return false;
+
+    // Recreate the table if it is missing or uses the legacy idPath layout.
+    bool haveTable = false;
+    if (m_pDS->query("SELECT sql FROM sqlite_master WHERE type='table' AND name='cue_media'"))
+    {
+      if (m_pDS->num_rows() > 0 &&
+          m_pDS->fv("sql").get_asString().find("strDir") != std::string::npos)
+        haveTable = true;
+      m_pDS->close();
+    }
+    if (!haveTable)
+    {
+      m_pDS->exec("DROP TABLE IF EXISTS cue_media");
+      m_pDS->exec("CREATE TABLE cue_media (strDir varchar(512), strCuesheet text)");
+    }
 
     std::set<std::string> allMedia(mediaFiles.begin(), mediaFiles.end());
-    std::string sql = PrepareSQL("SELECT strCuesheet FROM cue WHERE idPath=%i", idPath);
+    std::string sql = PrepareSQL("SELECT strCuesheet FROM cue_media WHERE strDir='%s'", dir.c_str());
     if (m_pDS->query(sql))
     {
       while (!m_pDS->eof())
@@ -10593,16 +10610,17 @@ bool CMusicDatabase::RemoveCueSongs(const std::string& strDirectory,
       removed = true;
     }
 
-    m_pDS->exec(PrepareSQL("DELETE FROM cue WHERE idPath=%i", idPath));
+    m_pDS->exec(PrepareSQL("DELETE FROM cue_media WHERE strDir='%s'", dir.c_str()));
     for (const auto& media : mediaFiles)
       m_pDS->exec(PrepareSQL(
-          "INSERT INTO cue (idPath, strFileName, strCuesheet) VALUES (%i, '', '%s')",
-          idPath, media.c_str()));
+          "INSERT INTO cue_media (strDir, strCuesheet) VALUES ('%s', '%s')",
+          dir.c_str(), media.c_str()));
     return removed;
   }
   catch (...)
   {
     CLog::Log(LOGERROR, "%s (%s) failed", __FUNCTION__, strDirectory.c_str());
+    try { if (m_pDS) m_pDS->close(); } catch (...) {}
   }
   return false;
 }
@@ -10696,6 +10714,20 @@ bool CMusicDatabase::RemoveSongsFromPath(const std::string &path1, MAPSONGS& son
     // and remove the path as well (it'll be re-added later on with the new hash if it's non-empty)
     sql = "delete from path" + where;
     m_pDS->exec(sql);
+    // Kodiex: keep the path id cache in sync with the deleted path rows. Otherwise AddPath()
+    // would hand out a stale idPath (the row is gone and SQLite may reuse the id for another
+    // folder), making new songs point at the wrong path.
+    m_pathCache.erase(path);
+    if (!exact)
+    {
+      for (auto it = m_pathCache.begin(); it != m_pathCache.end();)
+      {
+        if (StringUtils::StartsWith(it->first, path))
+          it = m_pathCache.erase(it);
+        else
+          ++it;
+      }
+    }
     return iRowsFound > 0;
   }
   catch (...)
