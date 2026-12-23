@@ -1,84 +1,81 @@
-![Kodi Logo](docs/resources/banner.png)
+# Kodiex
 
-<p align="center">
-  <strong>
-    <a href="https://kodi.tv/">website</a>
-    •
-    <a href="https://kodi.wiki/view/Main_Page">docs</a>
-    •
-    <a href="https://forum.kodi.tv/">community</a>
-    •
-    <a href="https://kodi.tv/addons">add-ons</a>
-  </strong>
-</p>
+基于 **Kodi 19.5 (Matrix)** 的 Android TV 定制版，专注解决中文音乐库与 CUE 分轨播放的痛点。可与官方 Kodi / KodiNerds 并存安装。
 
-<p align="center">
-  <a href="LICENSE.md"><img alt="License" src="https://img.shields.io/badge/license-GPLv2-blue.svg?style=flat-square"></a>
-  <a href="http://hits.dwyl.io/xbmc/xbmc"><img alt="HitCount" src="http://hits.dwyl.io/xbmc/xbmc.svg"></a>
-  <a href="https://docs.kodi.tv/"><img alt="Documentation" src="https://img.shields.io/badge/code-documented-brightgreen.svg?style=flat-square"></a>
-  <a href="https://github.com/xbmc/xbmc/pulls"><img alt="PRs Welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=flat-square"></a>
-  <a href="#how-to-contribute"><img alt="Contributions Welcome" src="https://img.shields.io/badge/contributions-welcome-brightgreen.svg?style=flat-square"></a>
-  <a href="http://jenkins.kodi.tv/"><img alt="Build" src="https://img.shields.io/badge/CI-jenkins-brightgreen.svg?style=flat-square"></a>
-  <a href="https://github.com/xbmc/xbmc/commits/master"><img alt="Commits" src="https://img.shields.io/github/commits-since/xbmc/xbmc/latest.svg?style=flat-square"></a>
-</p>
+**当前版本：v1.0**（2026-12-23）
 
-<a href="https://play.google.com/store/apps/details?id=org.xbmc.kodi" target="_blank">
-  <img src="https://play.google.com/intl/en_us/badges/images/generic/en-play-badge.png" height="80"/>
-</a>
+## 下载安装
 
-<h1 align="center">
-  Welcome to Kodi Home Theater Software!
-</h1>
+- 前往 [Releases](https://github.com/ttbb1211/xbmc/releases) 下载 `kodiex_v1.0_arm64-v8a.apk`
+- 适用：Android TV / arm64-v8a（NVIDIA Shield TV 2017 · Android TV 11 实测通过）
+- 包名 `org.xbmc.kodiex`，应用名 **Kodiex**，首页顶栏 logo 显示 **KODIEX**，与 Kodi / KodiNerds 同装互不影响
 
-Kodi is an award-winning **free and open source** software media player and entertainment hub for digital media. Available as a native application for **Android, Linux, BSD, macOS, iOS, tvOS and Windows operating systems**, Kodi runs on most common processor architectures.
+## v1.0 修复内容
 
-Created in 2003 by a group of like minded programmers, Kodi is a non-profit project run by the XBMC Foundation and developed by volunteers located around the world. More than 500 software developers have contributed to Kodi to date, and 100-plus translators have worked to expand its reach, making it available in more than 70 languages.
+1. **CUE 中文曲名乱码**
+   原版 Kodi 解析 CUE 时逐行判断编码，GBK 行若碰巧构成合法 UTF-8 就会原样保留，导致「小薇」→ `Сޱ`、「倩影」→ `ٻӰ`、「未知」→ `δ֪` 这类乱码。
+   现改为整文件读入后统一判定编码（UTF-8 BOM / UTF-16 BOM / NUL 探测 UTF-16 / 整文件严格 UTF-8 / 否则按 GUI 字符集转换），再交给解析器。
 
-While Kodi functions very well as a standard media player application for your computer, it has been designed to be the perfect companion for your HTPC. With its **beautiful interface and powerful skinning engine**, Kodi feels very natural to use from the couch with a remote control and is the ideal solution for your home theater.
+2. **首页「最近加入」排序**
+   原版按 `dateAdded` 排序（实测等于音频文件 mtime，即抓轨时间），现改为按 `dateNew`（入库扫描时间）降序，`idAlbum` 兜底。
 
-## Give your media the love it deserves
-Kodi can be used to play almost all popular audio and video formats around. It was designed for network playback, so you can stream your multimedia from anywhere in the house or directly from the internet using practically any protocol available.
+3. **生僻字显示方框**
+   内置 `arial.ttf` 替换为「原 DejaVu + 26 个缺字字形合并」版本（覆盖「櫈」等生僻/异体字），行高与上伸部度量保持不变，不会顶坏 OSD 版式；默认字体设为 Arial。
 
-Point Kodi to your media and watch it **scan and automagically create a personalized library** complete with box covers, descriptions, and fanart. There are playlist and slideshow functions, a weather forecast feature and many audio visualizations. Once installed, your computer or HTPC will become a fully functional multimedia jukebox.
+4. **改 CUE 后重扫旧条目残留**
+   - 目录 hash 纳入 CUE 文件内容：即使文件大小 / mtime 没变也能检测到改动
+   - 重扫时解析目录内 CUE 并清理旧条目：包括跨目录存储、以及被删除 / 改名 CUE 留下的旧记录
+   - 含 CUE 的目录重扫后强制清理空专辑
 
-<p align="center">
-  <img src="docs/resources/kodi.gif" alt="Kodi">
-</p>
+5. **CUE 轨道 offset 防护**
+   播放时起始偏移超过音频总时长的坏轨道记警告并跳过，不再 seek 越界反复跳曲；结束偏移越界自动夹到音频总时长。
 
-## Getting Started
-Kodi's developers work hard to make it support a large range of devices and operating systems. We provide final as well as development builds. To get started, head over to the **[downloads section](https://kodi.tv/download)** and simply select the platform that you want to install it on. A **[quick start guide](https://kodi.wiki/view/quick_start_guide)** to help you get acquainted with Kodi is available in our wiki.
+6. **独立身份**
+   包名、应用名、首页 logo 全部独立，方便与 KodiNerds 对比测试。
 
-## How to Contribute
-Kodi is created by users for users and **we welcome every contribution**. There are no highly paid developers or poorly paid support personnel on the phones ready to take your call. There are only users who have seen a problem and done their best to fix it. This means Kodi will always need the contributions of users like you. How can you get involved?
+## 已知限制
 
-* **Coding:** Developers can help Kodi by **[fixing a bug](https://github.com/xbmc/xbmc/issues)**, adding new features, making our technology smaller and faster and making development easier for others. Kodi's codebase consists mainly of C++ with small parts written in a variety of coding languages. Our add-ons mainly consist of python and XML. For more information, please have a look at our **[contributing guide](docs/CONTRIBUTING.md)**.
-* **Helping users:** Our support process relies on enthusiastic contributors like you to help others get the most out of Kodi. The #1 priority is always answering questions in our **[support forums](https://forum.kodi.tv/)**. Everyday new people discover Kodi, and everyday they are virtually guaranteed to have questions.
-* **Localization:** Translate **[Kodi](https://kodi.weblate.cloud/projects/kodi-core/kodi-main/)**, **[add-ons, skins etc.](https://kodi.weblate.cloud/)** into your native language.
-* **Add-ons:** **[Add-ons](https://kodi.tv/addons)** are what make Kodi the most extensible and customizable entertainment hub available. **[Get started building an add-on](https://kodi.tv/create-an-addon)**.
-* **Documentation:** Kodi's **[wiki pages](https://kodi.wiki/)** are the hub for information about Kodi and surrounding ecosystem. Help make our documentation better by writing new content or correcting existing material.
+- 仅提供 arm64-v8a debug 签名包（个人自用）
+- 音乐库更新仍需手动执行「更新资料库」
+- 文件名 / 目录名中的 PUA 私有区乱码（老抓取工具遗留）无字体可救，未处理
+- 基于 Kodi 19.5，不含新版 Kodi 功能
 
-**Not enough free time?** No problem! There are other ways to help Kodi.
+## 从源码构建
 
-* **Spread the word:** Share Kodi with the world! Tell your friends and family about how Kodi creates an amazing entertainment experience. Stay up to date on the latest stories about Kodi reading our **[news](https://kodi.tv/blog)** section, follow us on **[Twitter](https://twitter.com/koditv)** and **[Facebook](https://www.facebook.com/XBMC/)**, or **star Kodi's repo** if you want to follow development.
-* **Donate:** We are always happy to receive a **[donation](https://kodi.tv/contribute/donate)**. Donations are typically used for travel to attend conferences, any necessary paperwork and legal fees, and the yearly XBMC Foundation Developers Conference, where a great deal of coding and planning for the following year occurs. Donations may also be used to purchase necessary hardware and licenses for developers, along with t-shirts, stickers, and other accessories for conferences.
-* **Buy Kodi merchandise:** Purchasing Kodi gear helps just as much as a donation, and you get something in return! Checkout our **[store](https://kodi.tv/store)** for Kodi branded gear. We regularly add new products so check back often.
+- 基线：`xbmc/xbmc` Matrix 19.5（`f8fdeb6`），本仓库分支 `kodiex`
+- 环境：Linux x86_64、JDK 8（Temurin）、Android SDK cmdline-tools 6200805、platforms `android-28` / `android-29`、build-tools `28.0.3` / `29.0.3`、NDK r20b
 
-## Building
-Kodi uses CMake as its building system but instructions are highly dependent on your operating system and target platform. Fortunately **[we've got you covered](docs/README.md)**.
+```bash
+cd tools/depends
+./bootstrap
+./configure --with-tarballs="$TARBALLS" --host=aarch64-linux-android \
+  --with-sdk-path="$SDK" --with-ndk-path="$NDK" --prefix="$DEPS"
+make -j"$(nproc)"
 
-## Acknowledgements
-Kodi couldn't exist without
+cd ../..
+make -C tools/depends/target/cmakebuildsys
+cd build
+make -j"$(nproc)"
+make apk
+```
 
-* All the **[contributors](https://github.com/xbmc/xbmc/graphs/contributors)**. Big or small a change, it does make a difference.
-* All the developers that write the fantastic **software and libraries** that Kodi uses. We stand on the shoulders of giants.
-* Our **[fantastic community](https://forum.kodi.tv/)** for the never ending support, inspiration, feedback, and for keeping us on our toes when we screw up!
-* **[Our sponsors](https://kodi.tv/sponsors)**. Without them, keeping a huge project like this alive would be next to impossible.
+产物：`kodiexapp-arm64-v8a-debug.apk`
 
-## License
-Kodi is **[GPLv2 licensed](LICENSE.md)**. You may use, distribute and copy it under the license terms.
+### 主要改动文件
 
-<a href="https://github.com/xbmc/xbmc/graphs/contributors"><img src="https://forthebadge.com/images/badges/built-by-developers.svg" height="25"></a>
-<a href="https://github.com/xbmc/xbmc"><img src="https://forthebadge.com/images/badges/certified-cousin-terio.svg" height="25"></a>
-<a href="https://github.com/xbmc/xbmc"><img src="https://forthebadge.com/images/badges/approved-by-george-costanza.svg" height="25"></a>
-<a href="https://kodi.tv/download"><img src="https://forthebadge.com/images/badges/check-it-out.svg" height="25"></a>
-<a href="https://github.com/xbmc/xbmc"><img src="https://forthebadge.com/images/badges/winter-is-coming.svg" height="25"></a>
+- `xbmc/CueDocument.cpp`：CUE 整文件编码识别
+- `xbmc/music/infoscanner/MusicInfoScanner.cpp`：最近加入按入库时间、目录 hash 含 CUE 内容、CUE 重扫清理
+- `xbmc/music/MusicDatabase.{h,cpp}`：`GetRecentlyAddedAlbums` / `GetRecentlyAddedAlbumSongs`、`RemoveCueSongs`
+- `xbmc/cores/paplayer/PAPlayer.cpp`：CUE 轨道 offset 越界防护
+- `media/Fonts/arial.ttf`、`system/settings/settings.xml`：内置字形合并字体与默认字体
+- `media/vendor_logo.png`、`addons/skin.estuary/xml/Home.xml`：KODIEX logo
+- `version.txt`、`tools/android/packaging/`：包名 / 应用名独立、mavenCentral 替换 jcenter
+- `tools/depends/native/m4/`：Debian 12 / glibc 2.34+ 编译补丁
+
+## 许可
+
+基于 [Kodi](https://github.com/xbmc/xbmc)，遵循 GPL-2.0-or-later；原版权归 Kodi 团队及贡献者所有。本仓库为个人定制分支。
+
+## 更新记录
+
+- **v1.0**（2026-12-23）：首个版本。CUE 整文件编码识别、最近加入按入库时间、内置生僻字字体、KODIEX logo 与独立包名、CUE 重扫自愈与 offset 防护。
