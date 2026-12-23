@@ -6,7 +6,7 @@
 
 ## 下载安装
 
-- 前往 [Releases](https://github.com/ttbb1211/xbmc/releases) 下载 `kodiex_v1.0_arm64-v8a.apk`
+- 前往 [Releases](https://github.com/ttbb1211/kodiex/releases) 下载 `kodiex_v1.0_arm64-v8a.apk`
 - 适用：Android TV / arm64-v8a（NVIDIA Shield TV 2017 · Android TV 11 实测通过）
 - 包名 `org.xbmc.kodiex`，应用名 **Kodiex**，首页顶栏 logo 显示 **KODIEX**，与 Kodi / KodiNerds 同装互不影响
 
