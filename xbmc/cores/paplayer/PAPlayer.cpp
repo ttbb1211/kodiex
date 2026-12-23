@@ -398,6 +398,25 @@ bool PAPlayer::QueueNextFileEx(const CFileItem &file, bool fadeIn)
   si->m_isSlaved = false;
 
   si->m_decoderTotal = si->m_decoder.TotalTime();
+  // Kodiex: guard against stale/edited CUE tracks whose offsets no longer fit the audio file
+  if (si->m_decoderTotal > 0)
+  {
+    if (si->m_startOffset > 0 && si->m_startOffset >= si->m_decoderTotal)
+    {
+      CLog::Log(LOGWARNING,
+                "PAPlayer::QueueNextFileEx - CUE start offset {} beyond file duration {}, skipping",
+                si->m_startOffset, si->m_decoderTotal);
+      si->m_decoder.Destroy();
+      AdvancePlaylistOnError(si->m_fileItem);
+      m_callback.OnQueueNextItem();
+      delete si;
+      return false;
+    }
+    if (si->m_endOffset > si->m_decoderTotal)
+      si->m_endOffset = si->m_decoderTotal;
+    if (si->m_endOffset > 0 && si->m_endOffset <= si->m_startOffset)
+      si->m_endOffset = 0;
+  }
   int64_t streamTotalTime = si->m_decoderTotal;
   if (si->m_endOffset)
     streamTotalTime = si->m_endOffset - si->m_startOffset;

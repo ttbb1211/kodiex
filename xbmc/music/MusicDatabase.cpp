@@ -10526,6 +10526,87 @@ bool CMusicDatabase::GetPathHash(const std::string &path, std::string &hash)
   return false;
 }
 
+bool CMusicDatabase::RemoveCueSongs(const std::string& strDirectory,
+                                    const std::vector<std::string>& mediaFiles)
+{
+  // Kodiex: when a folder is rescanned, purge songs that were derived from CUE sheets in
+  // this folder but are stored under another path (and remember the cue->media mapping so
+  // that a deleted or renamed CUE sheet can still be cleaned up on the next scan).
+  try
+  {
+    if (nullptr == m_pDB || nullptr == m_pDS)
+      return false;
+
+    std::string dir = strDirectory;
+    if (!URIUtils::HasSlashAtEnd(dir))
+      URIUtils::AddSlashAtEnd(dir);
+    int idPath = AddPath(dir);
+    if (idPath < 0)
+      return false;
+
+    std::set<std::string> allMedia(mediaFiles.begin(), mediaFiles.end());
+    std::string sql = PrepareSQL("SELECT strCuesheet FROM cue WHERE idPath=%i", idPath);
+    if (m_pDS->query(sql))
+    {
+      while (!m_pDS->eof())
+      {
+        const std::string m = m_pDS->fv("strCuesheet").get_asString();
+        if (!m.empty())
+          allMedia.insert(m);
+        m_pDS->next();
+      }
+      m_pDS->close();
+    }
+
+    bool removed = false;
+    std::vector<int> songIds;
+    for (const auto& media : allMedia)
+    {
+      std::string strPath;
+      std::string strFileName;
+      SplitPath(media, strPath, strFileName);
+      if (strPath == dir)
+        continue; // songs in this folder are handled by RemoveSongsFromPath (keeps play stats)
+      sql = PrepareSQL(
+          "SELECT song.idSong FROM song JOIN path ON song.idPath=path.idPath "
+          "WHERE path.strPath='%s' AND song.strFileName='%s'",
+          strPath.c_str(), strFileName.c_str());
+      if (!m_pDS->query(sql))
+        continue;
+      while (!m_pDS->eof())
+      {
+        songIds.push_back(m_pDS->fv("song.idSong").get_asInt());
+        m_pDS->next();
+      }
+      m_pDS->close();
+    }
+    if (!songIds.empty())
+    {
+      std::vector<std::string> ids;
+      ids.reserve(songIds.size());
+      for (int id : songIds)
+      {
+        AnnounceRemove(MediaTypeSong, id);
+        ids.push_back(PrepareSQL("%i", id));
+      }
+      m_pDS->exec("DELETE FROM song WHERE idSong IN (" + StringUtils::Join(ids, ",") + ")");
+      removed = true;
+    }
+
+    m_pDS->exec(PrepareSQL("DELETE FROM cue WHERE idPath=%i", idPath));
+    for (const auto& media : mediaFiles)
+      m_pDS->exec(PrepareSQL(
+          "INSERT INTO cue (idPath, strFileName, strCuesheet) VALUES (%i, '', '%s')",
+          idPath, media.c_str()));
+    return removed;
+  }
+  catch (...)
+  {
+    CLog::Log(LOGERROR, "%s (%s) failed", __FUNCTION__, strDirectory.c_str());
+  }
+  return false;
+}
+
 bool CMusicDatabase::RemoveSongsFromPath(const std::string &path1, MAPSONGS& songmap, bool exact)
 {
   // We need to remove all songs from this path, as their tags are going

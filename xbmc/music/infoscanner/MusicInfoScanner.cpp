@@ -8,6 +8,7 @@
 
 #include "MusicInfoScanner.h"
 
+#include "CueDocument.h"
 #include "FileItem.h"
 #include "GUIInfoManager.h"
 #include "GUIUserMessages.h"
@@ -508,6 +509,30 @@ bool CMusicInfoScanner::DoScan(const std::string& strDirectory)
 
     if (m_handle)
       m_handle->SetTitle(g_localizeStrings.Get(505)); //"Loading media information from files..."
+
+    // Kodiex: CUE-aware cleanup. Collect media files referenced by CUE sheets in this
+    // folder so stale cue-derived songs (including ones stored under another path, or
+    // left behind by a deleted/renamed CUE sheet) are removed before re-scanning.
+    std::vector<std::string> cueMediaFiles;
+    bool hasCueSheet = false;
+    for (int i = 0; i < items.Size(); ++i)
+    {
+      const CFileItemPtr& pItem = items[i];
+      if (pItem->m_bIsFolder || !pItem->IsCUESheet())
+        continue;
+      hasCueSheet = true;
+      CCueDocumentPtr cuesheet(new CCueDocument);
+      if (cuesheet->ParseFile(pItem->GetPath()))
+      {
+        std::vector<std::string> files;
+        cuesheet->GetMediaFiles(files);
+        cueMediaFiles.insert(cueMediaFiles.end(), files.begin(), files.end());
+      }
+    }
+    if (m_musicDatabase.RemoveCueSongs(strDirectory, cueMediaFiles))
+      m_needsCleanup = true;
+    if (hasCueSheet)
+      m_needsCleanup = true;
 
     // filter items in the sub dir (for .cue sheet support)
     items.FilterCueItems();
@@ -1265,6 +1290,20 @@ int CMusicInfoScanner::GetPathHash(const CFileItemList &items, std::string &hash
     digest.Update((unsigned char *)&pItem->m_dwSize, sizeof(pItem->m_dwSize));
     KODI::TIME::FileTime time = pItem->m_dateTime;
     digest.Update((unsigned char*)&time, sizeof(KODI::TIME::FileTime));
+    if (pItem->IsCUESheet())
+    { // Kodiex: include CUE content so edits are always detected even if size/mtime are unchanged
+      XFILE::CFile file;
+      if (file.Open(pItem->GetPath()))
+      {
+        std::string content;
+        char buf[4096];
+        ssize_t n;
+        while ((n = file.Read(buf, sizeof(buf))) > 0)
+          content.append(buf, static_cast<size_t>(n));
+        file.Close();
+        digest.Update(content);
+      }
+    }
     if (pItem->IsAudio() && !pItem->IsPlayList() && !pItem->IsNFO())
       count++;
   }
