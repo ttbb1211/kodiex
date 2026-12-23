@@ -3506,14 +3506,14 @@ bool CMusicDatabase::GetRecentlyAddedAlbums(VECALBUMS& albums, unsigned int limi
       return false;
 
     // Get data from album and album_artist tables to fully populate albums
-    // Determine the recently added albums from dateAdded (usually derived from music file
-    // timestamps, nothing to do with when albums added to library)
+    // Kodiex: determine the recently added albums by library insertion time (dateNew)
+    // instead of the media file timestamp (dateAdded).
     std::string strSQL = PrepareSQL("SELECT albumview.*, albumartistview.* FROM "
       "(SELECT idAlbum FROM album WHERE strAlbum != '' "
-      "ORDER BY dateAdded DESC LIMIT %u) AS recentalbums "
+      "ORDER BY dateNew DESC, idAlbum DESC LIMIT %u) AS recentalbums "
       "JOIN albumview ON albumview.idAlbum = recentalbums.idAlbum "
       "JOIN albumartistview ON albumview.idAlbum = albumartistview.idAlbum "
-      "ORDER BY dateAdded DESC, albumview.idAlbum desc, albumartistview.iOrder ",
+      "ORDER BY albumview.dateNew DESC, albumview.idAlbum DESC, albumartistview.iOrder ",
        limit ? limit : CServiceBroker::GetSettingsComponent()->GetAdvancedSettings()->m_iMusicLibraryRecentlyAddedItems);
 
     CLog::Log(LOGDEBUG, "%s query: %s", __FUNCTION__, strSQL.c_str());
@@ -3566,14 +3566,14 @@ bool CMusicDatabase::GetRecentlyAddedAlbumSongs(const std::string& strBaseDir, C
       return false;
 
     // Get data from song and song_artist tables to fully populate songs
-    // Determine the recently added albums from dateAdded (usually derived from music file
-    // timestamps, nothing to do with when albums added to library)
+    // Kodiex: determine the recently added albums by library insertion time (dateNew)
+    // instead of the media file timestamp (dateAdded).
     std::string strSQL;
     strSQL = PrepareSQL("SELECT songview.*, songartistview.* FROM "
-        "(SELECT idAlbum, dateAdded FROM album ORDER BY dateAdded DESC LIMIT %u) AS recentalbums "
+        "(SELECT idAlbum, dateNew FROM album ORDER BY dateNew DESC, idAlbum DESC LIMIT %u) AS recentalbums "
         "JOIN songview ON songview.idAlbum = recentalbums.idAlbum "
         "JOIN songartistview ON songview.idSong = songartistview.idSong "
-        "ORDER BY recentalbums.dateAdded DESC, songview.idAlbum DESC, "
+        "ORDER BY recentalbums.dateNew DESC, songview.idAlbum DESC, "
         "songview.idSong, songartistview.idRole, songartistview.iOrder ",
         limit ? limit : CServiceBroker::GetSettingsComponent()->GetAdvancedSettings()->m_iMusicLibraryRecentlyAddedItems);
     CLog::Log(LOGDEBUG,"GetRecentlyAddedAlbumSongs() query: %s", strSQL.c_str());

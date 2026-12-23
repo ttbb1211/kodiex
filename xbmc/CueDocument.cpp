@@ -52,8 +52,11 @@
 #include "utils/CharsetConverter.h"
 #include "utils/StringUtils.h"
 #include "utils/URIUtils.h"
+#include "utils/Utf8Utils.h"
 #include "utils/log.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <set>
 
@@ -154,9 +157,134 @@ CCueDocument::~CCueDocument() = default;
 // Function: ParseFile()
 // Opens the CUE file for reading, and constructs the track database information
 ////////////////////////////////////////////////////////////////////////////////////
+namespace
+{
+// Kodiex: decode UTF-16 (LE/BE) bytes to UTF-8.
+std::string CueUtf16ToUtf8(const std::string& data, bool littleEndian)
+{
+  auto byte = [&data](size_t idx) { return static_cast<unsigned char>(data[idx]); };
+  const size_t size = data.size();
+  std::string utf8;
+  size_t i = 0;
+  while (i + 1 < size)
+  {
+    uint32_t code = littleEndian ? (byte(i) | (byte(i + 1) << 8)) : ((byte(i) << 8) | byte(i + 1));
+    i += 2;
+    if (code >= 0xD800 && code <= 0xDBFF && i + 1 < size)
+    {
+      uint32_t low = littleEndian ? (byte(i) | (byte(i + 1) << 8)) : ((byte(i) << 8) | byte(i + 1));
+      if (low >= 0xDC00 && low <= 0xDFFF)
+      {
+        code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+        i += 2;
+      }
+    }
+    if (code < 0x80)
+      utf8.push_back(static_cast<char>(code));
+    else if (code < 0x800)
+    {
+      utf8.push_back(static_cast<char>(0xC0 | (code >> 6)));
+      utf8.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+    }
+    else if (code < 0x10000)
+    {
+      utf8.push_back(static_cast<char>(0xE0 | (code >> 12)));
+      utf8.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+      utf8.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+    }
+    else
+    {
+      utf8.push_back(static_cast<char>(0xF0 | (code >> 18)));
+      utf8.push_back(static_cast<char>(0x80 | ((code >> 12) & 0x3F)));
+      utf8.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+      utf8.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+    }
+  }
+  return utf8;
+}
+
+// Kodiex: determine the encoding of the whole CUE file and convert it to UTF-8 in one go.
+// Legacy encodings such as GBK can contain byte sequences that are coincidentally valid
+// UTF-8; converting each field separately (as ExtractInfo used to do) mis-decodes those
+// fields. Deciding once for the whole file avoids that.
+std::string CueContentToUtf8(const std::string& data)
+{
+  const size_t size = data.size();
+  const unsigned char* bytes = reinterpret_cast<const unsigned char*>(data.data());
+
+  // UTF-8 with BOM
+  if (size >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+    return data.substr(3);
+
+  // UTF-16 with BOM
+  if (size >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+    return CueUtf16ToUtf8(data.substr(2), true);
+  if (size >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+    return CueUtf16ToUtf8(data.substr(2), false);
+
+  // UTF-16 without BOM: single byte encodings (ASCII/GBK/Big5/Shift_JIS/...) never contain
+  // NUL bytes, so a NUL in the first bytes means the file is UTF-16.
+  const size_t probe = std::min<size_t>(size, 4096);
+  bool hasNul = false;
+  for (size_t i = 0; i < probe; ++i)
+  {
+    if (bytes[i] == 0)
+    {
+      hasNul = true;
+      break;
+    }
+  }
+  if (hasNul)
+  {
+    size_t nulOdd = 0;
+    size_t nulEven = 0;
+    for (size_t i = 0; i + 1 < probe; i += 2)
+    {
+      if (bytes[i + 1] == 0)
+        ++nulOdd;
+      if (bytes[i] == 0)
+        ++nulEven;
+    }
+    return CueUtf16ToUtf8(data, nulOdd >= nulEven);
+  }
+
+  // The whole file is valid UTF-8 (the normal case)
+  if (CUtf8Utils::isValidUtf8(data))
+    return data;
+
+  // Legacy single byte encoding (GBK etc.): convert the whole file with the GUI charset,
+  // the same charset Kodi already uses for non UTF-8 CUE fields.
+  std::string utf8;
+  g_charsetConverter.unknownToUTF8(data, utf8);
+  return utf8;
+}
+} // namespace
+
 bool CCueDocument::ParseFile(const std::string &strFilePath)
 {
-  FileReader reader(strFilePath);
+  XFILE::CFile file;
+  if (!file.Open(strFilePath))
+  {
+    CLog::Log(LOGERROR, "CCueDocument::ParseFile: failed to open {}", strFilePath);
+    return false;
+  }
+
+  std::string data;
+  char buffer[4096];
+  ssize_t bytesRead;
+  while ((bytesRead = file.Read(buffer, sizeof(buffer))) > 0)
+  {
+    data.append(buffer, static_cast<size_t>(bytesRead));
+    if (data.size() > 16 * 1024 * 1024) // sanity limit, CUE sheets are tiny
+      break;
+  }
+  file.Close();
+
+  if (data.empty())
+    return false;
+
+  std::string utf8 = CueContentToUtf8(data);
+  BufferReader reader(utf8);
   return Parse(reader, strFilePath);
 }
 
