@@ -124,6 +124,7 @@ void CMusicInfoScanner::Process()
       m_needsCleanup = false;
 
       bool commit = true;
+      std::set<std::string> scannedRoots;
       for (const auto& it : m_pathsToScan)
       {
         if (!CDirectory::Exists(it) && !m_bClean)
@@ -139,6 +140,9 @@ void CMusicInfoScanner::Process()
           m_seenPaths.insert(it);
           continue;
         }
+
+        if (CDirectory::Exists(it))
+          scannedRoots.insert(it);
 
         // Clear list of albums added by this scan
         m_albumsAdded.clear();
@@ -169,6 +173,56 @@ void CMusicInfoScanner::Process()
 
       if (commit)
       {
+        // Kodiex: remove songs under scanned roots whose folders no longer exist on
+        // disk (e.g. a whole album folder was moved away or deleted). Roots that are
+        // themselves missing (e.g. USB drive unplugged) are not in scannedRoots, so
+        // a disconnected drive never gets its library entries wiped.
+        if (!scannedRoots.empty() && !m_bStop)
+        {
+          std::set<std::string> dbPaths;
+          if (m_musicDatabase.GetPaths(dbPaths))
+          {
+            std::vector<std::string> roots;
+            for (const auto& r : scannedRoots)
+            {
+              std::string nr = r;
+              if (!URIUtils::HasSlashAtEnd(nr))
+                URIUtils::AddSlashAtEnd(nr);
+              roots.push_back(nr);
+            }
+
+            std::vector<std::string> missingDirs;
+            for (const auto& p : dbPaths)
+            {
+              std::string dir = p;
+              if (dir.empty())
+                continue;
+              if (!URIUtils::HasSlashAtEnd(dir))
+                URIUtils::AddSlashAtEnd(dir);
+
+              for (const auto& root : roots)
+              {
+                if (StringUtils::StartsWith(dir, root))
+                {
+                  if (!CDirectory::Exists(dir))
+                    missingDirs.push_back(dir);
+                  break;
+                }
+              }
+            }
+
+            for (const auto& missingDir : missingDirs)
+            {
+              CLog::Log(LOGINFO, "Kodiex: removing songs from missing directory '%s'", missingDir.c_str());
+              MAPSONGS removedSongs;
+              if (m_musicDatabase.RemoveSongsFromPath(missingDir, removedSongs, false))
+                m_needsCleanup = true;
+              if (m_musicDatabase.RemoveCueSongs(missingDir, std::vector<std::string>()))
+                m_needsCleanup = true;
+            }
+          }
+        }
+
         CServiceBroker::GetGUI()->GetInfoManager().GetInfoProviders().GetLibraryInfoProvider().ResetLibraryBools();
 
         if (m_needsCleanup)

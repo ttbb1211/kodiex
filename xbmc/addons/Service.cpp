@@ -70,6 +70,14 @@ void CServiceAddonManager::Start(const std::string& addonId)
 
 void CServiceAddonManager::Start(const AddonPtr& addon)
 {
+  // Kodiex: never start the official version check service; its upgrade prompt
+  // could overwrite this custom build with an official Kodi release.
+  if (addon && addon->ID() == "service.xbmc.versioncheck")
+  {
+    CLog::Log(LOGINFO, "Kodiex: skipping service addon %s", addon->ID().c_str());
+    return;
+  }
+
   CSingleLock lock(m_criticalSection);
   if (m_services.find(addon->ID()) != m_services.end())
   {
