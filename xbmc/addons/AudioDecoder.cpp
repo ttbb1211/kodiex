@@ -12,8 +12,10 @@
 #include "music/tags/MusicInfoTag.h"
 #include "music/tags/TagLoaderTagLib.h"
 #include "filesystem/File.h"
+#include "utils/CharsetConverter.h"
 #include "utils/StringUtils.h"
 #include "utils/URIUtils.h"
+#include "utils/Utf8Utils.h"
 #include "utils/XBMCTinyXML.h"
 #include "utils/log.h"
 
@@ -139,6 +141,69 @@ std::string NormalizeXmlGenre(const std::string& genre)
   return it != aliases.end() ? it->second : "";
 }
 
+// Kodiex v1.0.4: decode UTF-16 (LE/BE) XML bytes to UTF-8.
+std::string SacdXmlUtf16ToUtf8(const std::string& data, bool littleEndian)
+{
+  auto byte = [&data](size_t idx) { return static_cast<unsigned char>(data[idx]); };
+  const size_t size = data.size();
+  std::string utf8;
+  size_t i = 0;
+  while (i + 1 < size)
+  {
+    uint32_t code = littleEndian ? (byte(i) | (byte(i + 1) << 8)) : ((byte(i) << 8) | byte(i + 1));
+    i += 2;
+    if (code >= 0xD800 && code <= 0xDBFF && i + 1 < size)
+    {
+      uint32_t low = littleEndian ? (byte(i) | (byte(i + 1) << 8)) : ((byte(i) << 8) | byte(i + 1));
+      if (low >= 0xDC00 && low <= 0xDFFF)
+      {
+        code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+        i += 2;
+      }
+    }
+    if (code < 0x80)
+      utf8.push_back(static_cast<char>(code));
+    else if (code < 0x800)
+    {
+      utf8.push_back(static_cast<char>(0xC0 | (code >> 6)));
+      utf8.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+    }
+    else if (code < 0x10000)
+    {
+      utf8.push_back(static_cast<char>(0xE0 | (code >> 12)));
+      utf8.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+      utf8.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+    }
+    else
+    {
+      utf8.push_back(static_cast<char>(0xF0 | (code >> 18)));
+      utf8.push_back(static_cast<char>(0x80 | ((code >> 12) & 0x3F)));
+      utf8.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+      utf8.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+    }
+  }
+  return utf8;
+}
+
+// Kodiex v1.0.4: metabase XML files may be UTF-8, UTF-16 or a legacy single-byte encoding
+// (e.g. GBK written by Windows tools). Normalise the whole file to UTF-8 before parsing.
+std::string SacdXmlToUtf8(const std::string& data)
+{
+  const size_t size = data.size();
+  const unsigned char* bytes = reinterpret_cast<const unsigned char*>(data.data());
+  if (size >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+    return data.substr(3);
+  if (size >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+    return SacdXmlUtf16ToUtf8(data.substr(2), true);
+  if (size >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+    return SacdXmlUtf16ToUtf8(data.substr(2), false);
+  if (CUtf8Utils::isValidUtf8(data))
+    return data;
+  std::string utf8;
+  g_charsetConverter.unknownToUTF8(data, utf8);
+  return utf8;
+}
+
 void ParseSacdMetabaseXml(const std::string& xmlPath, std::map<int, SacdXmlTrack>& out)
 {
   XFILE::CFile file;
@@ -156,6 +221,8 @@ void ParseSacdMetabaseXml(const std::string& xmlPath, std::map<int, SacdXmlTrack
   if (readBytes <= 0)
     return;
   content.resize(static_cast<size_t>(readBytes));
+
+  content = SacdXmlToUtf8(content);
 
   CXBMCTinyXML doc;
   if (!doc.Parse(content, TIXML_ENCODING_UTF8) || !doc.RootElement())
@@ -255,21 +322,26 @@ void ApplySacdXmlFallback(const std::string& fileName, MUSIC_INFO::CMusicInfoTag
   if (index <= 0 || !GetSacdXmlTrack(xmlPath, index, xm))
     return;
 
-  // Only fill from XML when the embedded title is romanized/pinyin/empty (no Chinese or kana);
-  // albums already carrying Chinese/Japanese embedded text are left untouched.
+  // Kodiex v1.0.4: title is only replaced when the embedded title is romanized/pinyin/empty
+  // (no Chinese or kana), but album/artist/album artist/genre are repaired independently so
+  // discs that already carry Chinese/Japanese embedded titles still get a dirty album name
+  // cleaned up and missing album artist / genre filled from the XML.
   bool titleFromXml = !xm.title.empty() && !HasAsianScript(tag.GetTitle());
   if (titleFromXml)
-  {
     tag.SetTitle(xm.title);
 
-    std::string artist = xm.artist.empty() ? xm.albumArtist : xm.artist;
-    if (!artist.empty())
-      tag.SetArtist(artist);
+  std::string artist = xm.artist.empty() ? xm.albumArtist : xm.artist;
+  if (!artist.empty() &&
+      (tag.GetArtistString().empty() || !HasAsianScript(tag.GetArtistString())))
+    tag.SetArtist(artist);
 
-    std::string albumArtist = xm.albumArtist.empty() ? xm.artist : xm.albumArtist;
-    if (!albumArtist.empty())
-      tag.SetAlbumArtist(albumArtist);
+  std::string albumArtist = xm.albumArtist.empty() ? xm.artist : xm.albumArtist;
+  if (!albumArtist.empty() &&
+      (tag.GetAlbumArtistString().empty() || !HasAsianScript(tag.GetAlbumArtistString())))
+    tag.SetAlbumArtist(albumArtist);
 
+  if (titleFromXml || tag.GetAlbum().empty() || IsDirtyAlbumName(tag.GetAlbum()))
+  {
     std::string album = xm.album;
     if (album.empty() || IsDirtyAlbumName(album))
     {
@@ -289,13 +361,13 @@ void ApplySacdXmlFallback(const std::string& fileName, MUSIC_INFO::CMusicInfoTag
       album += " (SACD)";
     if (!album.empty())
       tag.SetAlbum(album);
+  }
 
-    if (tag.GetGenre().empty())
-    {
-      std::string genre = NormalizeXmlGenre(xm.genre);
-      if (!genre.empty())
-        tag.SetGenre(genre);
-    }
+  if (tag.GetGenre().empty())
+  {
+    std::string genre = NormalizeXmlGenre(xm.genre);
+    if (!genre.empty())
+      tag.SetGenre(genre);
   }
 }
 } // namespace

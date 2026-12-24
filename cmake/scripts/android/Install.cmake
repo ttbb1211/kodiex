@@ -48,7 +48,7 @@ if(ARCH STREQUAL aarch64 AND patch LESS 999)
 endif()
 # Kodiex custom release versionCode (versionName stays 19.5; bump this per release)
 if(ARCH STREQUAL aarch64)
-  set(APP_VERSION_CODE_ANDROID 1905003)
+  set(APP_VERSION_CODE_ANDROID 1905004)
 endif()
 unset(patch)
 

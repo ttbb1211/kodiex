@@ -217,7 +217,7 @@ void CMusicInfoScanner::Process()
               MAPSONGS removedSongs;
               if (m_musicDatabase.RemoveSongsFromPath(missingDir, removedSongs, false))
                 m_needsCleanup = true;
-              if (m_musicDatabase.RemoveCueSongs(missingDir, std::vector<std::string>()))
+              if (m_musicDatabase.RemoveCueSongs(missingDir, std::vector<std::string>(), true))
                 m_needsCleanup = true;
             }
           }
@@ -1353,7 +1353,11 @@ int CMusicInfoScanner::GetPathHash(const CFileItemList &items, std::string &hash
         char buf[4096];
         ssize_t n;
         while ((n = file.Read(buf, sizeof(buf))) > 0)
+        {
           content.append(buf, static_cast<size_t>(n));
+          if (content.size() > 16 * 1024 * 1024) // Kodiex v1.0.4: same sanity limit as ParseFile
+            break;
+        }
         file.Close();
         digest.Update(content);
       }

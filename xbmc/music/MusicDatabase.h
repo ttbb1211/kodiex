@@ -220,7 +220,7 @@ public:
   bool GetSongsByPath(const std::string& strPath, MAPSONGS& songmap, bool bAppendToMap = false);
   bool Search(const std::string& search, CFileItemList &items);
   bool RemoveSongsFromPath(const std::string &path, MAPSONGS& songmap, bool exact=true);
-  bool RemoveCueSongs(const std::string& strDirectory, const std::vector<std::string>& mediaFiles);
+  bool RemoveCueSongs(const std::string& strDirectory, const std::vector<std::string>& mediaFiles, bool includeSubDirs = false);
   void CheckArtistLinksChanged();
   bool SetSongUserrating(const std::string &filePath, int userrating);
   bool SetSongUserrating(int idSong, int userrating);

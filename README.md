@@ -2,15 +2,15 @@
 
 基于 **Kodi 19.5 (Matrix)** 的安卓定制版，专注解决中文音乐库与 CUE 分轨播放的痛点。可与官方 Kodi / KodiNerds 并存安装。
 
-**当前版本：v1.0.3**（2026-12-24）
+**当前版本：v1.0.4**（2026-12-24）
 
 ## 下载安装
 
-- 前往 [Releases](https://github.com/ttbb1211/kodiex/releases) 下载 `kodiex_v1.0.3_arm64-v8a.apk`
+- 前往 [Releases](https://github.com/ttbb1211/kodiex/releases) 下载 `kodiex_v1.0.4_arm64-v8a.apk`
 - **安卓手机与 TV 盒子通用**：同一安装包包含手机桌面与电视桌面入口，支持触屏，最低 Android 5.0，仅支持 `arm64-v8a` 64 位机型（在 NVIDIA Shield TV 2017 · Android TV 11 实测）
 - 包名 `org.xbmc.kodiex`，应用名 **Kodiex**，首页顶栏 logo 显示 **KODIEX**，与 Kodi / KodiNerds 同装互不影响
 - **保留数据升级**：以后新版本直接覆盖安装（包括拷入 U 盘插到 Shield 上点击安装、或从 Releases 下载安装）即可保留曲库、播放记录与设置，无需先卸载
-- **SACD GBK 插件补丁**（可选）：部分内嵌字符集编号 5（GBK 字节）的华语 SACD ISO 需要解码插件补丁 `libaudiodecoder.sacd.so`（把编号 5 按 GBK 解码），已随 Releases 提供 `kodiex_v1.0.3_sacd_gbk_plugin_arm64.zip`。覆盖安装 APK 不会覆盖已放好的插件；全新安装 / 换机 / 卸载重装 / 清除 App 数据后，先停止 Kodiex，再把解压出的 `libaudiodecoder.sacd.so` 放到：
+- **SACD GBK 插件补丁**（可选）：部分内嵌字符集编号 5（GBK 字节）的华语 SACD ISO 需要解码插件补丁 `libaudiodecoder.sacd.so`（把编号 5 按 GBK 解码），已随 Releases 提供 `kodiex_v1.0.4_sacd_gbk_plugin_arm64.zip`。覆盖安装 APK 不会覆盖已放好的插件；全新安装 / 换机 / 卸载重装 / 清除 App 数据后，先停止 Kodiex，再把解压出的 `libaudiodecoder.sacd.so` 放到：
   `/sdcard/Android/data/org.xbmc.kodiex/files/.kodiex/addons/audiodecoder.sacd/`
 
 ## 定制功能
@@ -31,6 +31,7 @@
 
 5. **移除专辑文件夹后扫库自动清理**
    - 整张专辑文件夹移走或删除后，手动扫描它所在的母目录或整库「更新媒体库」，该专辑会自动从曲库消失，无需再单独执行「清理音乐库」
+   - 删除整个目录树时一并清理其下所有子目录在 `cue_media` 中的映射记录，不留残留行
    - 全程后台处理，无弹窗、无确认询问、无提示气泡
    - 安全边界：只清理本次扫描覆盖范围内、硬盘上确实已不存在的目录；扫描其它目录不误清；扫描根目录本身不存在（如硬盘未连接）时不做任何清理
 
@@ -42,8 +43,9 @@
 
 8. **SACD ISO 免 PC 预处理读中文标签（同名 `.xml` 自动回退）**
    - ISO 内嵌曲名为拼音/罗马音或空白时，只要同目录有**同名 `.xml`**（SACD metabase），自动显示其中的中文曲名、歌手、专辑，不用跑 PC 注入工具、不改动 ISO 本体
+   - 同名 `.xml` 支持 UTF-8（含 BOM）、UTF-16（LE/BE）与 GBK 等旧式单字节编码，自动统一转 UTF-8 后解析，Windows 工具生成的 ANSI XML 不再乱码
    - 自动处理 XML 常见问题：字段名大小写混用、`<track>` 节点乱序（按 `TRACKNUMBER` 匹配）、专辑名脏值（如 `蔡琴老歌 (SACD)` 回退用文件名清洗并补 ` (SACD)`）、歌手/曲名尾随空格
-   - 内嵌已经是中文/日文的盘完全不动，保留原有文本
+   - 曲名只在 ISO 内嵌曲名为拼音/罗马音或空白时替换，内嵌已是中文/日文的曲名保留原样；但专辑名脏值清洗、缺失的歌手/专辑歌手/流派会独立从 XML 补齐，不受曲名是否替换影响
    - 回退流派采用 SACD 标准流派名白名单（与解码插件流派表一致，支持常见中英文别名归一化），`▲(SACD)女歌` 这类脏值直接忽略；ISO 内没有流派信息（无 `SACD_IGL`）的盘流派保持为空
 
 9. **禁用官方版本升级提醒**
@@ -60,8 +62,8 @@
 - 仅提供 arm64-v8a debug 签名包，不提供 macOS / iOS / Windows 预编译包
 - 音乐库变动依赖手动扫描（改 CUE 或移走专辑文件夹后，手动扫描对应目录即可生效）
 - 文件名 / 目录名中的 PUA 私有区乱码（老抓取工具遗留）无字体可救，未处理
-- 应用内关于页版本号显示为 `19.5`（保持 Kodi 内核版本号不变）；APK 的 `versionCode` 按版本递增（v1.0.3 为 `1905003`），位于 `cmake/scripts/android/Install.cmake` 的 aarch64 块
-- XML 回退仅在 ISO 内嵌曲名非中文/日文且同目录存在同名 `.xml` 时生效；既无 `.xml` 又无内嵌文本的裸盘无法显示曲名
+- 应用内关于页版本号显示为 `19.5`（保持 Kodi 内核版本号不变）；APK 的 `versionCode` 按版本递增（v1.0.4 为 `1905004`），位于 `cmake/scripts/android/Install.cmake` 的 aarch64 块
+- XML 回退仅在 ISO 内嵌曲名非中文/日文且同目录存在同名 `.xml` 时生效（曲名替换条件）；专辑名/歌手/流派修补只要同目录存在同名 `.xml` 即可生效；既无 `.xml` 又无内嵌文本的裸盘无法显示曲名
 - 内嵌编号 5 的 GBK 文本依赖解码插件补丁 `libaudiodecoder.sacd.so`（不在 APK 内，见「下载安装」）
 
 ## 从源码构建
@@ -90,12 +92,12 @@ make apk
 ### 主要改动文件
 
 - `xbmc/CueDocument.cpp`：CUE 整文件编码识别
-- `xbmc/music/MusicDatabase.{h,cpp}`：`GetRecentlyAddedAlbums` / `GetRecentlyAddedAlbumSongs` 按 `dateNew` 排序、`RemoveCueSongs`（`cue_media` 按目录路径存储）、`RemoveSongsFromPath` 清理 `m_pathCache`
-- `xbmc/music/infoscanner/MusicInfoScanner.cpp`：目录 hash 纳入 CUE 内容、CUE 重扫清理、扫描收尾自动清理已不存在的目录
+- `xbmc/music/MusicDatabase.{h,cpp}`：`GetRecentlyAddedAlbums` / `GetRecentlyAddedAlbumSongs` 按 `dateNew` 排序、`RemoveCueSongs`（`cue_media` 按目录路径存储，删目录树时连带清子目录行）、`RemoveSongsFromPath` 清理 `m_pathCache`
+- `xbmc/music/infoscanner/MusicInfoScanner.cpp`：目录 hash 纳入 CUE 内容（16MB 上限）、CUE 重扫清理、扫描收尾自动清理已不存在的目录
 - `xbmc/cores/paplayer/PAPlayer.cpp`：CUE 轨道 offset 越界防护
 - `xbmc/addons/Service.cpp`：禁用 `service.xbmc.versioncheck` 服务启动
 - `xbmc/filesystem/MusicFileDirectory.cpp`、`xbmc/music/MusicThumbLoader.cpp`：SACD ISO 未入库曲目与播放封面（含多碟目录向外层找封面）
-- `xbmc/addons/AudioDecoder.cpp`：SACD ISO 同名 `.xml` 标签自动回退、脏专辑名清洗、流派白名单归一化
+- `xbmc/addons/AudioDecoder.cpp`：SACD ISO 同名 `.xml` 标签自动回退（XML 编码识别 UTF-8/UTF-16/GBK、曲名与专辑/歌手/流派修补解耦）、脏专辑名清洗、流派白名单归一化
 - `xbmc/platform/android/activity/android_main.cpp`：退出改 `_exit(0)` 跳过静态析构（避开 Shield EGL 驱动退出崩溃）
 - `cmake/scripts/android/Install.cmake`：aarch64 `versionCode` 定制
 - `media/Fonts/arial.ttf`、`system/settings/settings.xml`：内置字形合并字体与默认字体

@@ -10530,7 +10530,8 @@ bool CMusicDatabase::GetPathHash(const std::string &path, std::string &hash)
 }
 
 bool CMusicDatabase::RemoveCueSongs(const std::string& strDirectory,
-                                    const std::vector<std::string>& mediaFiles)
+                                    const std::vector<std::string>& mediaFiles,
+                                    bool includeSubDirs)
 {
   // Kodiex: when a folder is rescanned, purge songs that were derived from CUE sheets in
   // this folder but are stored under another path (and remember the cue->media mapping so
@@ -10610,7 +10611,15 @@ bool CMusicDatabase::RemoveCueSongs(const std::string& strDirectory,
       removed = true;
     }
 
-    m_pDS->exec(PrepareSQL("DELETE FROM cue_media WHERE strDir='%s'", dir.c_str()));
+    if (includeSubDirs)
+    {
+      // Kodiex v1.0.4: when a whole folder tree is gone, also drop the cue_media rows of its
+      // subfolders (dir ends with '/', so every subfolder path starts with it).
+      m_pDS->exec(PrepareSQL("DELETE FROM cue_media WHERE SUBSTR(strDir,1,%i)='%s'",
+                             StringUtils::utf8_strlen(dir.c_str()), dir.c_str()));
+    }
+    else
+      m_pDS->exec(PrepareSQL("DELETE FROM cue_media WHERE strDir='%s'", dir.c_str()));
     for (const auto& media : mediaFiles)
       m_pDS->exec(PrepareSQL(
           "INSERT INTO cue_media (strDir, strCuesheet) VALUES ('%s', '%s')",
