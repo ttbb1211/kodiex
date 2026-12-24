@@ -27,6 +27,7 @@
 
 #include <errno.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #include <android_native_app_glue.h>
 #include <androidjni/SurfaceTexture.h>
@@ -112,13 +113,16 @@ extern void android_main(struct android_app* state)
       CXBMCApp::android_printf("android_main: setup failed");
 
     CXBMCApp::android_printf("android_main: Exiting");
-    // We need to call exit() so that all loaded libraries are properly unloaded
-    // otherwise on the next start of the Activity android will simple re-use
-    // those loaded libs in the state they were in when we quit XBMC last time
-    // which will lead to crashes because of global/static classes that haven't
-    // been properly uninitialized
+    // Kodiex: terminate with _exit() instead of exit(). Running C++ static destructors at
+    // shutdown crashes on NVIDIA Shield (Tegra): the EGL driver destructor (NvEglSystem_Deinit)
+    // segfaults after Kodi has already torn down its EGL display, and other threads (e.g. the
+    // TV channels SyncChannelJobService) may still touch destroyed singletons. Either crash
+    // turns a normal quit into a native crash, which makes Android force-finish the next
+    // launch (first relaunch after quitting closes immediately).
+    // Kodi's own cleanup has already completed before android_main returns, and the process
+    // terminates here, so no static state can be reused by a later launch.
   }
-  exit(0);
+  _exit(0);
 }
 
 extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved)
