@@ -46,6 +46,10 @@ unset(minor)
 if(ARCH STREQUAL aarch64 AND patch LESS 999)
   math(EXPR APP_VERSION_CODE_ANDROID "${APP_VERSION_CODE_ANDROID} + 1")
 endif()
+# Kodiex custom release versionCode (versionName stays 19.5; bump this per release)
+if(ARCH STREQUAL aarch64)
+  set(APP_VERSION_CODE_ANDROID 1905002)
+endif()
 unset(patch)
 
 set(package_files strings.xml

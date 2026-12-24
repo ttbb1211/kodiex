@@ -31,6 +31,33 @@ bool CMusicFileDirectory::GetDirectory(const CURL& url, CFileItemList &items)
 
   int iStreams = GetTrackCount(strPath);
 
+  std::string containerThumb;
+  {
+    std::string containerDir = strPath;
+    URIUtils::RemoveSlashAtEnd(containerDir);
+    if (StringUtils::EndsWithNoCase(containerDir, ".iso") ||
+        StringUtils::EndsWithNoCase(containerDir, ".sacd"))
+    {
+      // Kodiex: SACD ISO tracks are virtual entries inside "<file>.iso/"; take the
+      // cover art from the real folder containing the ISO image instead.
+      std::string dir = URIUtils::GetDirectory(containerDir);
+      for (int level = 0; level < 2 && !dir.empty(); ++level)
+      {
+        CFileItem folder(dir, true);
+        containerThumb = folder.GetUserMusicThumb(false, false);
+        if (!containerThumb.empty())
+          break;
+        std::string trimmed = dir;
+        URIUtils::RemoveSlashAtEnd(trimmed);
+        std::string folderName = URIUtils::GetFileName(trimmed);
+        if (!StringUtils::StartsWithNoCase(folderName, "disc") &&
+            !StringUtils::StartsWithNoCase(folderName, "cd"))
+          break;
+        dir = URIUtils::GetDirectory(trimmed);
+      }
+    }
+  }
+
   URIUtils::AddSlashAtEnd(strPath);
 
   for (int i=0; i<iStreams; ++i)
@@ -57,6 +84,8 @@ bool CMusicFileDirectory::GetDirectory(const CURL& url, CFileItemList &items)
      */
     if (pItem->GetMusicInfoTag()->GetTrackNumber() == 0)
       pItem->GetMusicInfoTag()->SetTrackNumber(i+1);
+    if (!containerThumb.empty() && !pItem->HasArt("thumb"))
+      pItem->SetArt("thumb", containerThumb);
     items.Add(pItem);
   }
 

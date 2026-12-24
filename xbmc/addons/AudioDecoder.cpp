@@ -11,10 +11,295 @@
 #include "cores/AudioEngine/Utils/AEUtil.h"
 #include "music/tags/MusicInfoTag.h"
 #include "music/tags/TagLoaderTagLib.h"
+#include "filesystem/File.h"
+#include "utils/StringUtils.h"
+#include "utils/URIUtils.h"
+#include "utils/XBMCTinyXML.h"
 #include "utils/log.h"
+
+#include <cstdlib>
+#include <map>
+#include <mutex>
 
 namespace ADDON
 {
+namespace
+{
+struct SacdXmlTrack
+{
+  std::string title;
+  std::string artist;
+  std::string albumArtist;
+  std::string album;
+  std::string genre;
+};
+
+bool DecodeUtf8Char(const std::string& str, size_t& pos, uint32_t& cp)
+{
+  unsigned char c = static_cast<unsigned char>(str[pos]);
+  if (c < 0x80)
+  {
+    cp = c;
+    ++pos;
+    return true;
+  }
+  if ((c & 0xE0) == 0xC0 && pos + 1 < str.size())
+  {
+    cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(str[pos + 1]) & 0x3F);
+    pos += 2;
+    return true;
+  }
+  if ((c & 0xF0) == 0xE0 && pos + 2 < str.size())
+  {
+    cp = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(str[pos + 1]) & 0x3F) << 6) |
+         (static_cast<unsigned char>(str[pos + 2]) & 0x3F);
+    pos += 3;
+    return true;
+  }
+  if ((c & 0xF8) == 0xF0 && pos + 3 < str.size())
+  {
+    cp = ((c & 0x07) << 18) | ((static_cast<unsigned char>(str[pos + 1]) & 0x3F) << 12) |
+         ((static_cast<unsigned char>(str[pos + 2]) & 0x3F) << 6) |
+         (static_cast<unsigned char>(str[pos + 3]) & 0x3F);
+    pos += 4;
+    return true;
+  }
+  ++pos;
+  return false;
+}
+
+bool HasAsianScript(const std::string& str)
+{
+  size_t pos = 0;
+  while (pos < str.size())
+  {
+    uint32_t cp = 0;
+    if (DecodeUtf8Char(str, pos, cp) &&
+        ((cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) ||
+         (cp >= 0x3040 && cp <= 0x30FF)))
+      return true;
+  }
+  return false;
+}
+
+bool IsDirtyAlbumName(const std::string& album)
+{
+  std::string lower = album;
+  StringUtils::ToLower(lower);
+  return lower.find("chris wang") != std::string::npos ||
+         lower.find("ripped") != std::string::npos ||
+         lower.find("(sacd)") != std::string::npos ||
+         album.find("原創") != std::string::npos ||
+         album.find("原创") != std::string::npos ||
+         album.find("原抓") != std::string::npos;
+}
+
+std::string NormalizeXmlGenre(const std::string& genre)
+{
+  std::string trimmed = genre;
+  StringUtils::Trim(trimmed);
+  if (trimmed.empty())
+    return "";
+  std::string key = trimmed;
+  StringUtils::ToLower(key);
+
+  // Whitelist of canonical SACD genres (same names as audiodecoder.sacd album_genre[]) and common
+  // metabase aliases. Anything else (e.g. group labels like "▲(SACD)女歌") is ignored.
+  static const std::map<std::string, std::string> aliases = {
+    {"adult contemporary", "Adult Contemporary"},
+    {"alternative rock", "Alternative Rock"},
+    {"children's music", "Children's Music"},
+    {"classical", "Classical"}, {"classic", "Classical"}, {"古典", "Classical"},
+    {"contemporary christian", "Contemporary Christian"},
+    {"country", "Country"}, {"乡村", "Country"},
+    {"dance", "Dance"}, {"舞曲", "Dance"},
+    {"easy listening", "Easy Listening"}, {"轻音乐", "Easy Listening"},
+    {"erotic", "Erotic"},
+    {"folk", "Folk"}, {"民谣", "Folk"},
+    {"gospel", "Gospel"},
+    {"hip hop", "Hip Hop"},
+    {"jazz", "Jazz"}, {"爵士", "Jazz"},
+    {"latin", "Latin"},
+    {"musical", "Musical"},
+    {"new age", "New Age"}, {"新世纪", "New Age"},
+    {"opera", "Opera"},
+    {"operetta", "Operetta"},
+    {"pop music", "Pop Music"}, {"pop", "Pop Music"}, {"流行", "Pop Music"},
+    {"rap", "RAP"},
+    {"reggae", "Reggae"},
+    {"rock music", "Rock Music"}, {"rock", "Rock Music"}, {"摇滚", "Rock Music"},
+    {"rhythm & blues", "Rhythm & Blues"},
+    {"sound effects", "Sound Effects"},
+    {"sound track", "Sound Track"}, {"soundtrack", "Sound Track"}, {"原声", "Sound Track"},
+    {"spoken word", "Spoken Word"},
+    {"world music", "World Music"}, {"world", "World Music"}, {"世界音乐", "World Music"},
+    {"blues", "Blues"},
+  };
+  auto it = aliases.find(key);
+  return it != aliases.end() ? it->second : "";
+}
+
+void ParseSacdMetabaseXml(const std::string& xmlPath, std::map<int, SacdXmlTrack>& out)
+{
+  XFILE::CFile file;
+  if (!file.Open(xmlPath))
+    return;
+  int64_t len = file.GetLength();
+  if (len <= 0 || len > 64 * 1024 * 1024)
+  {
+    file.Close();
+    return;
+  }
+  std::string content(static_cast<size_t>(len), '\0');
+  ssize_t readBytes = file.Read(&content[0], len);
+  file.Close();
+  if (readBytes <= 0)
+    return;
+  content.resize(static_cast<size_t>(readBytes));
+
+  CXBMCTinyXML doc;
+  if (!doc.Parse(content, TIXML_ENCODING_UTF8) || !doc.RootElement())
+    return;
+
+  auto readTracks = [](TiXmlElement* parent, std::map<int, SacdXmlTrack>& map)
+  {
+    for (TiXmlElement* tr = parent->FirstChildElement("track"); tr != nullptr;
+         tr = tr->NextSiblingElement("track"))
+    {
+      int idAttr = 0;
+      tr->QueryIntAttribute("id", &idAttr);
+      std::map<std::string, std::string> meta;
+      for (TiXmlElement* m = tr->FirstChildElement("meta"); m != nullptr;
+           m = m->NextSiblingElement("meta"))
+      {
+        const char* name = m->Attribute("name");
+        const char* value = m->Attribute("value");
+        if (name && value)
+        {
+          std::string key = name;
+          StringUtils::ToUpper(key);
+          meta[key] = value;
+        }
+      }
+      int num = meta.count("TRACKNUMBER") ? atoi(meta["TRACKNUMBER"].c_str()) : 0;
+      if (num <= 0)
+        num = idAttr;
+      if (num <= 0 || map.count(num) > 0)
+        continue;
+
+      auto trim = [](const std::string& v) {
+        std::string copy = v;
+        StringUtils::Trim(copy);
+        return copy;
+      };
+      SacdXmlTrack t;
+      t.title = trim(meta.count("TITLE") ? meta["TITLE"] : "");
+      t.artist = trim(meta.count("ARTIST") ? meta["ARTIST"] : "");
+      t.albumArtist = trim(meta.count("ALBUM ARTIST") ? meta["ALBUM ARTIST"] : "");
+      t.album = trim(meta.count("ALBUM") ? meta["ALBUM"] : "");
+      t.genre = trim(meta.count("GENRE") ? meta["GENRE"] : "");
+      map[num] = t;
+    }
+  };
+
+  for (TiXmlElement* store = doc.RootElement()->FirstChildElement("store"); store != nullptr;
+       store = store->NextSiblingElement("store"))
+    readTracks(store, out);
+  readTracks(doc.RootElement(), out);
+}
+
+bool GetSacdXmlTrack(const std::string& xmlPath, int trackNum, SacdXmlTrack& out)
+{
+  static std::mutex cacheMutex;
+  static std::string cachedPath;
+  static std::map<int, SacdXmlTrack> cachedMap;
+
+  std::lock_guard<std::mutex> lock(cacheMutex);
+  if (cachedPath != xmlPath)
+  {
+    std::map<int, SacdXmlTrack> parsed;
+    ParseSacdMetabaseXml(xmlPath, parsed);
+    cachedMap = std::move(parsed);
+    cachedPath = xmlPath;
+  }
+  auto it = cachedMap.find(trackNum);
+  if (it == cachedMap.end())
+    return false;
+  out = it->second;
+  return true;
+}
+
+void ApplySacdXmlFallback(const std::string& fileName, MUSIC_INFO::CMusicInfoTag& tag)
+{
+  if (!StringUtils::EndsWithNoCase(fileName, ".sacdstream"))
+    return;
+
+  std::string containerDir = URIUtils::GetDirectory(fileName);
+  URIUtils::RemoveSlashAtEnd(containerDir);
+  if (!StringUtils::EndsWithNoCase(containerDir, ".iso") &&
+      !StringUtils::EndsWithNoCase(containerDir, ".sacd"))
+    return;
+
+  std::string xmlPath = URIUtils::ReplaceExtension(containerDir, ".xml");
+
+  int index = 0;
+  std::string base = URIUtils::GetFileName(fileName);
+  size_t dot = base.find_last_of('.');
+  size_t dash = base.find_last_of('-');
+  if (dash != std::string::npos && dot != std::string::npos && dash < dot)
+    index = atoi(base.substr(dash + 1).c_str());
+  if (index <= 0)
+    index = tag.GetTrackNumber();
+
+  SacdXmlTrack xm;
+  if (index <= 0 || !GetSacdXmlTrack(xmlPath, index, xm))
+    return;
+
+  // Only fill from XML when the embedded title is romanized/pinyin/empty (no Chinese or kana);
+  // albums already carrying Chinese/Japanese embedded text are left untouched.
+  bool titleFromXml = !xm.title.empty() && !HasAsianScript(tag.GetTitle());
+  if (titleFromXml)
+  {
+    tag.SetTitle(xm.title);
+
+    std::string artist = xm.artist.empty() ? xm.albumArtist : xm.artist;
+    if (!artist.empty())
+      tag.SetArtist(artist);
+
+    std::string albumArtist = xm.albumArtist.empty() ? xm.artist : xm.albumArtist;
+    if (!albumArtist.empty())
+      tag.SetAlbumArtist(albumArtist);
+
+    std::string album = xm.album;
+    if (album.empty() || IsDirtyAlbumName(album))
+    {
+      std::string stem = URIUtils::GetFileName(containerDir);
+      size_t p = stem.find_last_of('.');
+      if (p != std::string::npos)
+        stem = stem.substr(0, p);
+      size_t sep = stem.find(" - ");
+      if (sep != std::string::npos)
+        stem = stem.substr(sep + 3);
+      StringUtils::Trim(stem);
+      album = stem;
+    }
+    std::string lowerAlbum = album;
+    StringUtils::ToLower(lowerAlbum);
+    if (!album.empty() && lowerAlbum.find("sacd") == std::string::npos)
+      album += " (SACD)";
+    if (!album.empty())
+      tag.SetAlbum(album);
+
+    if (tag.GetGenre().empty())
+    {
+      std::string genre = NormalizeXmlGenre(xm.genre);
+      if (!genre.empty())
+        tag.SetGenre(genre);
+    }
+  }
+}
+} // namespace
+
 
 CAudioDecoder::CAudioDecoder(const AddonInfoPtr& addonInfo)
   : IAddonInstanceHandler(ADDON_INSTANCE_AUDIODECODER, addonInfo)
@@ -139,6 +424,7 @@ bool CAudioDecoder::Load(const std::string& fileName,
     tag.SetNoOfChannels(cTag->channels);
     tag.SetBitRate(cTag->bitrate);
     tag.SetComment(cTag->comment);
+    ApplySacdXmlFallback(fileName, tag);
     tag.SetLoaded(true);
   }
 

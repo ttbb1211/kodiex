@@ -14,10 +14,48 @@
 #include "music/tags/MusicInfoTag.h"
 #include "music/tags/MusicInfoTagLoaderFactory.h"
 #include "video/VideoThumbLoader.h"
+#include "utils/StringUtils.h"
+#include "utils/URIUtils.h"
 
 #include <utility>
 
 using namespace MUSIC_INFO;
+
+namespace
+{
+std::string GetIsoContainerThumb(const CFileItem &item)
+{
+  std::string containerDir = URIUtils::GetDirectory(item.GetPath());
+  URIUtils::RemoveSlashAtEnd(containerDir);
+  if (!StringUtils::EndsWithNoCase(containerDir, ".iso") &&
+      !StringUtils::EndsWithNoCase(containerDir, ".sacd"))
+    return "";
+
+  std::string dir = URIUtils::GetDirectory(containerDir);
+  if (dir.empty() || dir == item.GetPath())
+    return "";
+
+  // Check the folder containing the ISO; if that is a "Disc N"/"CD N" subfolder,
+  // also check the album folder above it (avoids picking a drive-root cover).
+  for (int level = 0; level < 2 && !dir.empty(); ++level)
+  {
+    CFileItem folder(dir, true);
+    std::string thumb = folder.GetUserMusicThumb(false, false);
+    if (!thumb.empty())
+      return thumb;
+
+    std::string trimmed = dir;
+    URIUtils::RemoveSlashAtEnd(trimmed);
+    std::string folderName = URIUtils::GetFileName(trimmed);
+    if (!StringUtils::StartsWithNoCase(folderName, "disc") &&
+        !StringUtils::StartsWithNoCase(folderName, "cd"))
+      break;
+
+    dir = URIUtils::GetDirectory(trimmed);
+  }
+  return "";
+}
+} // namespace
 
 CMusicThumbLoader::CMusicThumbLoader() : CThumbLoader()
 {
@@ -141,6 +179,10 @@ bool CMusicThumbLoader::FillThumb(CFileItem &item, bool folderThumbs /* = true *
   if (thumb.empty())
   {
     thumb = item.GetUserMusicThumb(false, folderThumbs);
+    // Kodiex: tracks inside a SACD ISO virtual directory live under "<file>.iso/",
+    // so the normal parent-folder lookup misses cover.jpg sitting beside the ISO.
+    if (thumb.empty())
+      thumb = GetIsoContainerThumb(item);
     if (!thumb.empty())
       SetCachedImage(item, "thumb", thumb);
   }
