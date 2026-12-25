@@ -241,6 +241,8 @@ void CMusicInfoScanner::Process()
 
           m_musicDatabase.Compress(false);
         }
+
+        m_musicDatabase.RefreshAlbumDirTimes();
       }
 
       m_fileCountReader.StopThread();

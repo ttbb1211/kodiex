@@ -6,6 +6,8 @@
  *  See LICENSES/README.md for more information.
  */
 
+#include <sys/stat.h>
+
 #include "MusicDatabase.h"
 
 #include "Album.h"
@@ -135,7 +137,82 @@ bool CMusicDatabase::Open()
   {
     CLog::Log(LOGERROR, "Kodiex: failed to restore missing artist row");
   }
+
+  // Kodiex v1.0.6: album folder mtime table for "Recently added" ordering (folder creation /
+  // copy time on the drive). Backfill once on upgrade; refreshed after each library scan.
+  try
+  {
+    m_pDS->exec("CREATE TABLE IF NOT EXISTS album_dir_mtime "
+                "(idAlbum INTEGER PRIMARY KEY, dirMtime INTEGER NOT NULL DEFAULT 0)");
+    if (GetSingleValueInt("SELECT COUNT(1) FROM album_dir_mtime", m_pDS) == 0)
+      RefreshAlbumDirTimes();
+  }
+  catch (...)
+  {
+    CLog::Log(LOGERROR, "Kodiex: album_dir_mtime init failed");
+  }
   return true;
+}
+
+void CMusicDatabase::RefreshAlbumDirTimes()
+{
+  // Kodiex v1.0.6: record each album's folder mtime so "Recently added" orders by folder
+  // time and a full library rescan does not reset the order. Albums whose folders cannot be
+  // accessed (e.g. USB drive unplugged) keep their previously stored value.
+  try
+  {
+    if (nullptr == m_pDB || nullptr == m_pDS)
+      return;
+
+    m_pDS->exec("CREATE TABLE IF NOT EXISTS album_dir_mtime "
+                "(idAlbum INTEGER PRIMARY KEY, dirMtime INTEGER NOT NULL DEFAULT 0)");
+
+    std::map<std::string, time_t> dirCache;
+    std::map<int, time_t> albumMtime;
+    if (!m_pDS->query("SELECT DISTINCT s.idAlbum, p.strPath FROM song s "
+                      "JOIN path p ON p.idPath = s.idPath"))
+      return;
+    while (!m_pDS->eof())
+    {
+      int idAlbum = m_pDS->fv(0).get_asInt();
+      std::string dir = m_pDS->fv(1).get_asString();
+      time_t mt = 0;
+      auto it = dirCache.find(dir);
+      if (it == dirCache.end())
+      {
+        struct stat st;
+        if (!dir.empty() && stat(dir.c_str(), &st) == 0)
+          mt = st.st_mtime;
+        dirCache[dir] = mt;
+      }
+      else
+        mt = it->second;
+      if (mt > 0)
+      {
+        auto ait = albumMtime.find(idAlbum);
+        if (ait == albumMtime.end() || ait->second < mt)
+          albumMtime[idAlbum] = mt;
+      }
+      m_pDS->next();
+    }
+    m_pDS->close();
+
+    if (albumMtime.empty())
+      return;
+
+    BeginTransaction();
+    for (const auto& entry : albumMtime)
+      m_pDS->exec(PrepareSQL(
+          "INSERT OR REPLACE INTO album_dir_mtime (idAlbum, dirMtime) VALUES (%i, %lld)",
+          entry.first, static_cast<long long>(entry.second)));
+    m_pDS->exec("DELETE FROM album_dir_mtime WHERE idAlbum NOT IN (SELECT idAlbum FROM album)");
+    CommitTransaction();
+  }
+  catch (...)
+  {
+    RollbackTransaction();
+    CLog::Log(LOGERROR, "Kodiex: RefreshAlbumDirTimes failed");
+  }
 }
 
 void CMusicDatabase::CreateTables()
@@ -3532,14 +3609,16 @@ bool CMusicDatabase::GetRecentlyAddedAlbums(VECALBUMS& albums, unsigned int limi
       return false;
 
     // Get data from album and album_artist tables to fully populate albums
-    // Kodiex: determine the recently added albums by library insertion time (dateNew)
-    // instead of the media file timestamp (dateAdded).
+    // Kodiex v1.0.6: order recently added albums by album folder mtime (folder creation /
+    // copy time), so a full library rescan does not reset the order.
     std::string strSQL = PrepareSQL("SELECT albumview.*, albumartistview.* FROM "
-      "(SELECT idAlbum FROM album WHERE strAlbum != '' "
-      "ORDER BY dateNew DESC, idAlbum DESC LIMIT %u) AS recentalbums "
+      "(SELECT album.idAlbum AS idAlbum, COALESCE(album_dir_mtime.dirMtime, 0) AS dirMtime "
+      "FROM album LEFT JOIN album_dir_mtime ON album_dir_mtime.idAlbum = album.idAlbum "
+      "WHERE strAlbum != '' "
+      "ORDER BY dirMtime DESC, album.idAlbum DESC LIMIT %u) AS recentalbums "
       "JOIN albumview ON albumview.idAlbum = recentalbums.idAlbum "
       "JOIN albumartistview ON albumview.idAlbum = albumartistview.idAlbum "
-      "ORDER BY albumview.dateNew DESC, albumview.idAlbum DESC, albumartistview.iOrder ",
+      "ORDER BY recentalbums.dirMtime DESC, albumview.idAlbum DESC, albumartistview.iOrder ",
        limit ? limit : CServiceBroker::GetSettingsComponent()->GetAdvancedSettings()->m_iMusicLibraryRecentlyAddedItems);
 
     CLog::Log(LOGDEBUG, "%s query: %s", __FUNCTION__, strSQL.c_str());
@@ -3592,14 +3671,16 @@ bool CMusicDatabase::GetRecentlyAddedAlbumSongs(const std::string& strBaseDir, C
       return false;
 
     // Get data from song and song_artist tables to fully populate songs
-    // Kodiex: determine the recently added albums by library insertion time (dateNew)
-    // instead of the media file timestamp (dateAdded).
+    // Kodiex v1.0.6: order recently added albums by album folder mtime (folder creation /
+    // copy time), so a full library rescan does not reset the order.
     std::string strSQL;
     strSQL = PrepareSQL("SELECT songview.*, songartistview.* FROM "
-        "(SELECT idAlbum, dateNew FROM album ORDER BY dateNew DESC, idAlbum DESC LIMIT %u) AS recentalbums "
+        "(SELECT album.idAlbum AS idAlbum, COALESCE(album_dir_mtime.dirMtime, 0) AS dirMtime "
+        "FROM album LEFT JOIN album_dir_mtime ON album_dir_mtime.idAlbum = album.idAlbum "
+        "ORDER BY dirMtime DESC, album.idAlbum DESC LIMIT %u) AS recentalbums "
         "JOIN songview ON songview.idAlbum = recentalbums.idAlbum "
         "JOIN songartistview ON songview.idSong = songartistview.idSong "
-        "ORDER BY recentalbums.dateNew DESC, songview.idAlbum DESC, "
+        "ORDER BY recentalbums.dirMtime DESC, songview.idAlbum DESC, "
         "songview.idSong, songartistview.idRole, songartistview.iOrder ",
         limit ? limit : CServiceBroker::GetSettingsComponent()->GetAdvancedSettings()->m_iMusicLibraryRecentlyAddedItems);
     CLog::Log(LOGDEBUG,"GetRecentlyAddedAlbumSongs() query: %s", strSQL.c_str());
