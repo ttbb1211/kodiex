@@ -112,7 +112,30 @@ CMusicDatabase::~CMusicDatabase(void)
 
 bool CMusicDatabase::Open()
 {
-  return CDatabase::Open(CServiceBroker::GetSettingsComponent()->GetAdvancedSettings()->m_databaseMusic);
+  if (!CDatabase::Open(CServiceBroker::GetSettingsComponent()->GetAdvancedSettings()->m_databaseMusic))
+    return false;
+
+  // Kodiex v1.0.5: the music library relies on the fixed [Missing Tag] artist row (idArtist=1)
+  // for songs/albums without an artist tag. If that row is missing, songartistview
+  // (INNER JOIN artist) drops those songs and album views open with no tracks. Restore it.
+  try
+  {
+    if (GetSingleValueInt(PrepareSQL("SELECT COUNT(1) FROM artist WHERE idArtist=%i", BLANKARTIST_ID),
+                          m_pDS) == 0)
+    {
+      m_pDS->exec(PrepareSQL("INSERT INTO artist (idArtist, strArtist, strSortName, strMusicBrainzArtistID) "
+                             "VALUES( %i, '%s', '%s', '%s' )",
+                             BLANKARTIST_ID, BLANKARTIST_NAME.c_str(), BLANKARTIST_NAME.c_str(),
+                             BLANKARTIST_FAKEMUSICBRAINZID.c_str()));
+      CLog::Log(LOGINFO, "Kodiex: restored missing artist row idArtist=%i (%s)", BLANKARTIST_ID,
+                BLANKARTIST_NAME.c_str());
+    }
+  }
+  catch (...)
+  {
+    CLog::Log(LOGERROR, "Kodiex: failed to restore missing artist row");
+  }
+  return true;
 }
 
 void CMusicDatabase::CreateTables()

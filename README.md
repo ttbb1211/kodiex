@@ -2,15 +2,15 @@
 
 基于 **Kodi 19.5 (Matrix)** 的安卓定制版，专注解决中文音乐库与 CUE 分轨播放的痛点。可与官方 Kodi / KodiNerds 并存安装。
 
-**当前版本：v1.0.4**（2026-12-24）
+**当前版本：v1.0.5**（2026-12-25）
 
 ## 下载安装
 
-- 前往 [Releases](https://github.com/ttbb1211/kodiex/releases) 下载 `kodiex_v1.0.4_arm64-v8a.apk`
+- 前往 [Releases](https://github.com/ttbb1211/kodiex/releases) 下载 `kodiex_v1.0.5_arm64-v8a.apk`
 - **安卓手机与 TV 盒子通用**：同一安装包包含手机桌面与电视桌面入口，支持触屏，最低 Android 5.0，仅支持 `arm64-v8a` 64 位机型（在 NVIDIA Shield TV 2017 · Android TV 11 实测）
 - 包名 `org.xbmc.kodiex`，应用名 **Kodiex**，首页顶栏 logo 显示 **KODIEX**，与 Kodi / KodiNerds 同装互不影响
 - **保留数据升级**：以后新版本直接覆盖安装（包括拷入 U 盘插到 Shield 上点击安装、或从 Releases 下载安装）即可保留曲库、播放记录与设置，无需先卸载
-- **SACD GBK 插件补丁**（可选）：部分内嵌字符集编号 5（GBK 字节）的华语 SACD ISO 需要解码插件补丁 `libaudiodecoder.sacd.so`（把编号 5 按 GBK 解码），已随 Releases 提供 `kodiex_v1.0.4_sacd_gbk_plugin_arm64.zip`。覆盖安装 APK 不会覆盖已放好的插件；全新安装 / 换机 / 卸载重装 / 清除 App 数据后，先停止 Kodiex，再把解压出的 `libaudiodecoder.sacd.so` 放到：
+- **SACD GBK 插件补丁**（可选）：部分内嵌字符集编号 5（GBK 字节）的华语 SACD ISO 需要解码插件补丁 `libaudiodecoder.sacd.so`（把编号 5 按 GBK 解码），已随 Releases 提供 `kodiex_v1.0.5_sacd_gbk_plugin_arm64.zip`。覆盖安装 APK 不会覆盖已放好的插件；全新安装 / 换机 / 卸载重装 / 清除 App 数据后，先停止 Kodiex，再把解压出的 `libaudiodecoder.sacd.so` 放到：
   `/sdcard/Android/data/org.xbmc.kodiex/files/.kodiex/addons/audiodecoder.sacd/`
 
 ## 定制功能
@@ -57,12 +57,15 @@
 11. **退出不触发驱动崩溃**
     退出时以 `_exit(0)` 结束进程、跳过 C++ 静态析构，避开 Shield（Tegra）上 EGL 驱动析构 `NvEglSystem_Deinit` 的 SIGSEGV，以及退出阶段后台线程（电视主页频道同步）访问已销毁单例的崩溃；退出后再打开第一次即可正常进入，不再需要二次启动。
 
+12. **音乐库自愈（`[Missing Tag]` 歌手行）**
+    打开音乐库时检查 `artist` 表的 `idArtist=1`（`[Missing Tag]`，Kodi 给无歌手标签的歌曲/专辑固定使用的行），缺失则自动补回；避免该行丢失后所有无歌手 CUE 整轨专辑在专辑视图打开后无曲目（`songartistview` 内连接 `artist` 丢行）。
+
 ## 已知限制
 
 - 仅提供 arm64-v8a debug 签名包，不提供 macOS / iOS / Windows 预编译包
 - 音乐库变动依赖手动扫描（改 CUE 或移走专辑文件夹后，手动扫描对应目录即可生效）
 - 文件名 / 目录名中的 PUA 私有区乱码（老抓取工具遗留）无字体可救，未处理
-- 应用内关于页版本号显示为 `19.5`（保持 Kodi 内核版本号不变）；APK 的 `versionCode` 按版本递增（v1.0.4 为 `1905004`），位于 `cmake/scripts/android/Install.cmake` 的 aarch64 块
+- 应用内关于页版本号显示为 `19.5`（保持 Kodi 内核版本号不变）；APK 的 `versionCode` 按版本递增（v1.0.5 为 `1905005`），位于 `cmake/scripts/android/Install.cmake` 的 aarch64 块
 - XML 回退仅在 ISO 内嵌曲名非中文/日文且同目录存在同名 `.xml` 时生效（曲名替换条件）；专辑名/歌手/流派修补只要同目录存在同名 `.xml` 即可生效；既无 `.xml` 又无内嵌文本的裸盘无法显示曲名
 - 内嵌编号 5 的 GBK 文本依赖解码插件补丁 `libaudiodecoder.sacd.so`（不在 APK 内，见「下载安装」）
 
@@ -92,7 +95,7 @@ make apk
 ### 主要改动文件
 
 - `xbmc/CueDocument.cpp`：CUE 整文件编码识别
-- `xbmc/music/MusicDatabase.{h,cpp}`：`GetRecentlyAddedAlbums` / `GetRecentlyAddedAlbumSongs` 按 `dateNew` 排序、`RemoveCueSongs`（`cue_media` 按目录路径存储，删目录树时连带清子目录行）、`RemoveSongsFromPath` 清理 `m_pathCache`
+- `xbmc/music/MusicDatabase.{h,cpp}`：`Open()` 自愈补回缺失的 `[Missing Tag]` 歌手行、`GetRecentlyAddedAlbums` / `GetRecentlyAddedAlbumSongs` 按 `dateNew` 排序、`RemoveCueSongs`（`cue_media` 按目录路径存储，删目录树时连带清子目录行）、`RemoveSongsFromPath` 清理 `m_pathCache`
 - `xbmc/music/infoscanner/MusicInfoScanner.cpp`：目录 hash 纳入 CUE 内容（16MB 上限）、CUE 重扫清理、扫描收尾自动清理已不存在的目录
 - `xbmc/cores/paplayer/PAPlayer.cpp`：CUE 轨道 offset 越界防护
 - `xbmc/addons/Service.cpp`：禁用 `service.xbmc.versioncheck` 服务启动
